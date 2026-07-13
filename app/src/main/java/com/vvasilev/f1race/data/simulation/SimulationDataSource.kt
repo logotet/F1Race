@@ -2,9 +2,9 @@ package com.vvasilev.f1race.data.simulation
 
 import com.vvasilev.f1race.domain.model.Driver
 import com.vvasilev.f1race.domain.model.DriverPosition
-import com.vvasilev.f1race.domain.model.Track
+import com.vvasilev.f1race.domain.model.PositionsUpdate
+import com.vvasilev.f1race.domain.model.TrackSegment
 import com.vvasilev.f1race.util.BezierInterpolator
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -20,21 +20,23 @@ import kotlin.random.Random
 class SimulationDataSource {
 
     companion object {
-        private const val TICK_MS = 80L
+        const val TICK_MS = 80L
         private const val BASE_SPEED = 0.012f  // segments per tick (normalized)
         private const val SPEED_VARIATION = 0.003f
         private const val DRS_BONUS = 1.15f
+        private const val TRACK_LENGTH_KM = 5.793f  // Monza
     }
 
-    private val _positions = MutableSharedFlow<Map<String, DriverPosition>>(replay = 1)
-    val positions: SharedFlow<Map<String, DriverPosition>> = _positions.asSharedFlow()
+    private val _positions = MutableSharedFlow<PositionsUpdate>(replay = 1)
+    val positions: SharedFlow<PositionsUpdate> = _positions.asSharedFlow()
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
-    private var simulationJob: Job? = null
+    private var segments: List<TrackSegment> = emptyList()
     private val driverStates = mutableMapOf<String, DriverSimState>()
     private var segmentLengths: List<Float> = emptyList()
+    private var arcLengthTables: List<FloatArray> = emptyList()
     private var totalTrackLength: Float = 0f
 
     private data class DriverSimState(
@@ -47,9 +49,11 @@ class SimulationDataSource {
         var currentSpeed: Float
     )
 
-    fun initialize(track: Track, drivers: List<Driver>) {
-        // Pre-compute segment lengths for proportional speed
-        segmentLengths = track.segments.map { BezierInterpolator.segmentLength(it) }
+    fun initialize(segments: List<TrackSegment>, drivers: List<Driver>) {
+        this.segments = segments
+        // Pre-compute segment lengths and arc-length tables for x/y conversion
+        segmentLengths = segments.map { BezierInterpolator.segmentLength(it) }
+        arcLengthTables = segments.map { BezierInterpolator.buildArcLengthTable(it) }
         totalTrackLength = segmentLengths.sum()
 
         driverStates.clear()
@@ -77,14 +81,14 @@ class SimulationDataSource {
         }
     }
 
-    suspend fun start(track: Track) = coroutineScope {
+    suspend fun start() = coroutineScope {
         if (_isRunning.value) return@coroutineScope
         _isRunning.value = true
 
         var tick = 0L
         while (isActive && _isRunning.value) {
             tick++
-            advanceAll(track, tick)
+            advanceAll(tick)
             emitPositions()
             delay(TICK_MS)
         }
@@ -94,8 +98,8 @@ class SimulationDataSource {
         _isRunning.value = false
     }
 
-    private fun advanceAll(track: Track, tick: Long) {
-        val segmentCount = track.segments.size
+    private fun advanceAll(tick: Long) {
+        val segmentCount = segments.size
         val time = tick * TICK_MS / 1000.0
 
         for ((driverId, state) in driverStates) {
@@ -131,19 +135,40 @@ class SimulationDataSource {
     }
 
     private suspend fun emitPositions() {
-        val positions = driverStates.mapValues { (_, state) ->
+        // Standings order determines racePosition (1-based)
+        val standings = getStandings()
+        val positionByDriver = standings.withIndex().associate { (i, id) -> id to i + 1 }
+        val now = System.currentTimeMillis()
+
+        val positions = driverStates.mapValues { (driverId, state) ->
+            val segIndex = state.segmentIndex.coerceIn(0, segments.size - 1)
+            val t = BezierInterpolator.arcLengthToT(arcLengthTables[segIndex], state.segmentProgress)
+            val point = BezierInterpolator.evaluate(segments[segIndex], t)
             DriverPosition(
-                driverId = "",  // filled by key
-                segmentIndex = state.segmentIndex,
-                segmentProgress = state.segmentProgress,
+                driverId = driverId,
+                x = point.x,
+                y = point.y,
                 lap = state.lap,
-                speed = state.currentSpeed,
-                timestamp = System.currentTimeMillis()
+                racePosition = positionByDriver[driverId] ?: 0,
+                speedKmh = toKmh(state),
+                gapToLeader = null,
+                timestamp = now
             )
-        }.mapKeys { it.key }.mapValues { (driverId, pos) ->
-            pos.copy(driverId = driverId)
         }
-        _positions.emit(positions)
+        _positions.emit(PositionsUpdate(positions, TICK_MS))
+    }
+
+    /**
+     * Convert the sim's per-tick segment-progress speed into km/h:
+     * progress fraction × segment length = normalized distance per tick;
+     * scale by real track length and the tick duration.
+     */
+    private fun toKmh(state: DriverSimState): Float {
+        if (totalTrackLength <= 0f) return 0f
+        val segLen = segmentLengths.getOrElse(state.segmentIndex) { 0f }
+        val normDistPerTick = state.currentSpeed * segLen
+        val kmPerTick = normDistPerTick / totalTrackLength * TRACK_LENGTH_KM
+        return kmPerTick / (TICK_MS / 1000f) * 3600f
     }
 
     /**

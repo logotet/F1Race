@@ -118,6 +118,25 @@ object BezierInterpolator {
     }
 
     /**
+     * Sample a list of Bezier segments into a polyline of evenly spaced points
+     * (arc-length parameterized, so point density is uniform along the curve).
+     * The polyline is open-ended: the last point of each segment is the first
+     * of the next, and the final closing point is omitted (callers close the path).
+     */
+    fun samplePolyline(segments: List<TrackSegment>, pointsPerSegment: Int = 12): List<TrackPoint> {
+        val points = mutableListOf<TrackPoint>()
+        for (segment in segments) {
+            val table = buildArcLengthTable(segment)
+            for (i in 0 until pointsPerSegment) {
+                val arcFraction = i.toFloat() / pointsPerSegment
+                val t = arcLengthToT(table, arcFraction)
+                points.add(evaluate(segment, t))
+            }
+        }
+        return points
+    }
+
+    /**
      * Compute the approximate total arc length of a segment in normalized coordinates.
      */
     fun segmentLength(segment: TrackSegment): Float {
