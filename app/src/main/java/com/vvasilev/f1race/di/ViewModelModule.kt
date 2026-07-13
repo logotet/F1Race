@@ -5,5 +5,5 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 val viewModelModule = module {
-    viewModel { RaceViewModel(get(), get(), get(), get(), get()) }
+    viewModel { RaceViewModel(get(), get(), get(), get(), get(), get()) }
 }
