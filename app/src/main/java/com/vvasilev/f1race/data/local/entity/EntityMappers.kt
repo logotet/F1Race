@@ -1,9 +1,10 @@
 package com.vvasilev.f1race.data.local.entity
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import com.vvasilev.f1race.domain.model.Driver
-import com.vvasilev.f1race.domain.model.Team
 import com.vvasilev.f1race.domain.model.Track
-import com.vvasilev.f1race.domain.model.TrackSegment
+import com.vvasilev.f1race.domain.model.TrackPoint
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
 
@@ -14,7 +15,8 @@ fun Driver.toEntity() = DriverEntity(
     name = name,
     abbreviation = abbreviation,
     number = number,
-    teamName = team.name
+    teamName = teamName,
+    teamColor = teamColor.toArgb().toLong()
 )
 
 fun DriverEntity.toDomain(): Driver = Driver(
@@ -22,19 +24,20 @@ fun DriverEntity.toDomain(): Driver = Driver(
     name = name,
     abbreviation = abbreviation,
     number = number,
-    team = Team.entries.first { it.name == teamName }
+    teamName = teamName,
+    teamColor = Color(teamColor.toInt())
 )
 
 fun Track.toEntity() = TrackEntity(
     name = name,
     country = country,
-    segmentsJson = json.encodeToString(segments),
+    pointsJson = json.encodeToString(points),
     totalLaps = totalLaps
 )
 
 fun TrackEntity.toDomain(): Track = Track(
     name = name,
     country = country,
-    segments = json.decodeFromString<List<TrackSegment>>(segmentsJson),
+    points = json.decodeFromString<List<TrackPoint>>(pointsJson),
     totalLaps = totalLaps
 )

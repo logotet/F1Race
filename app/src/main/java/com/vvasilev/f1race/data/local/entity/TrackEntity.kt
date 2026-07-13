@@ -7,6 +7,6 @@ import androidx.room.PrimaryKey
 data class TrackEntity(
     @PrimaryKey val name: String,
     val country: String,
-    val segmentsJson: String,
+    val pointsJson: String,
     val totalLaps: Int
 )

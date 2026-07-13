@@ -11,7 +11,7 @@ import com.vvasilev.f1race.data.local.entity.TrackEntity
 
 @Database(
     entities = [DriverEntity::class, TrackEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(Converters::class)

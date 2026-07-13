@@ -9,5 +9,6 @@ data class DriverEntity(
     val name: String,
     val abbreviation: String,
     val number: Int,
-    val teamName: String
+    val teamName: String,
+    val teamColor: Long  // ARGB
 )
