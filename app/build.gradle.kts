@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,13 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Secrets live in git-ignored local.properties (f1.apiKey=...)
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val f1ApiKey: String = localProperties.getProperty("f1.apiKey", "")
 
 android {
     namespace = "com.vvasilev.f1race"
@@ -21,12 +30,21 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Local uvicorn instance, reachable from the emulator via 10.0.2.2
+            buildConfigField("String", "BASE_HTTP_URL", "\"http://10.0.2.2:8000\"")
+            buildConfigField("String", "BASE_WS_URL", "\"ws://10.0.2.2:8000\"")
+            buildConfigField("String", "F1_API_KEY", "\"$f1ApiKey\"")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            buildConfigField("String", "BASE_HTTP_URL", "\"https://f1-api.fly.dev\"")
+            buildConfigField("String", "BASE_WS_URL", "\"wss://f1-api.fly.dev\"")
+            buildConfigField("String", "F1_API_KEY", "\"$f1ApiKey\"")
         }
     }
 
@@ -41,6 +59,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     ksp {
