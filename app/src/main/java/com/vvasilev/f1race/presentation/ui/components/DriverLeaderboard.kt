@@ -98,7 +98,7 @@ private fun DriverRow(
             modifier = Modifier
                 .size(4.dp, 20.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(driver.team.color)
+                .background(driver.teamColor)
         )
 
         Spacer(modifier = Modifier.width(8.dp))

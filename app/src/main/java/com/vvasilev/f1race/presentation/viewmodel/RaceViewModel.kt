@@ -2,10 +2,15 @@ package com.vvasilev.f1race.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.vvasilev.f1race.data.remote.RaceNotAvailableException
+import com.vvasilev.f1race.data.remote.ServiceUnavailableException
+import com.vvasilev.f1race.domain.model.DataSource
+import com.vvasilev.f1race.domain.model.LiveStreamEvent
 import com.vvasilev.f1race.domain.model.RaceStatus
 import com.vvasilev.f1race.domain.usecase.GetDriversUseCase
 import com.vvasilev.f1race.domain.usecase.GetTrackUseCase
 import com.vvasilev.f1race.domain.usecase.ObserveDriverPositionsUseCase
+import com.vvasilev.f1race.domain.usecase.SetDataSourceUseCase
 import com.vvasilev.f1race.domain.usecase.StartRaceStreamingUseCase
 import com.vvasilev.f1race.domain.usecase.StopRaceStreamingUseCase
 import com.vvasilev.f1race.presentation.intent.RaceIntent
@@ -24,7 +29,8 @@ class RaceViewModel(
     private val getDrivers: GetDriversUseCase,
     private val observePositions: ObserveDriverPositionsUseCase,
     private val startStreaming: StartRaceStreamingUseCase,
-    private val stopStreaming: StopRaceStreamingUseCase
+    private val stopStreaming: StopRaceStreamingUseCase,
+    private val setDataSource: SetDataSourceUseCase
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RaceState())
@@ -43,30 +49,50 @@ class RaceViewModel(
             is RaceIntent.StopStreaming -> stopRaceStreaming()
             is RaceIntent.Refresh -> refresh()
             is RaceIntent.SelectDriver -> selectDriver(intent.driverId)
+            is RaceIntent.SwitchDataSource -> switchDataSource(intent.source)
             is RaceIntent.ClearError -> _state.update { it.copy(error = null) }
+            is RaceIntent.ClearFeedNotice -> _state.update { it.copy(feedNotice = null) }
         }
     }
 
     private fun loadRace() {
-        viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, error = null) }
-            try {
-                val track = getTrack().first()
-                val drivers = getDrivers().first()
-                _state.update {
-                    it.copy(
-                        isLoading = false,
-                        track = track,
-                        drivers = drivers,
-                        totalLaps = track.totalLaps
-                    )
-                }
-            } catch (e: Exception) {
+        viewModelScope.launch { doLoadRace() }
+    }
+
+    private suspend fun doLoadRace(clearError: Boolean = true) {
+        _state.update { it.copy(isLoading = true, error = if (clearError) null else it.error) }
+        try {
+            val track = getTrack().first()
+            val drivers = getDrivers().first()
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    track = track,
+                    drivers = drivers,
+                    totalLaps = track.totalLaps
+                )
+            }
+        } catch (e: Exception) {
+            // Loading LIVE data failed (API down / no network): fall back
+            // to the local simulation instead of a dead screen.
+            if (_state.value.dataSource == DataSource.LIVE) {
+                fallBackToSimulation(loadFailureMessage(e))
+            } else {
                 _state.update {
                     it.copy(isLoading = false, error = e.message ?: "Failed to load race data")
                 }
             }
         }
+    }
+
+    private fun loadFailureMessage(e: Exception): String = when (e) {
+        is RaceNotAvailableException ->
+            "Race not available yet — switched to simulation"
+        is ServiceUnavailableException ->
+            "Live service busy" +
+                (e.retryAfterSec?.let { " (retry in ${it}s)" } ?: "") +
+                " — switched to simulation"
+        else -> "Live data unavailable — switched to simulation"
     }
 
     private fun startRaceStreaming() {
@@ -81,24 +107,48 @@ class RaceViewModel(
                 positionCollectionJob = viewModelScope.launch {
                     observePositions()
                         .catch { e ->
-                            _state.update { it.copy(error = e.message ?: "Stream error") }
-                        }
-                        .collect { positions ->
-                            // Compute standings (sorted by lap desc, then segment desc, then progress desc)
-                            val standings = positions.entries.sortedWith(
-                                compareByDescending<Map.Entry<String, com.vvasilev.f1race.domain.model.DriverPosition>> { it.value.lap }
-                                    .thenByDescending { it.value.segmentIndex }
-                                    .thenByDescending { it.value.segmentProgress }
-                            ).map { it.key }
-
-                            val leaderLap = positions.values.maxOfOrNull { it.lap } ?: 0
-
-                            _state.update {
-                                it.copy(
-                                    positions = positions,
-                                    standings = standings,
-                                    leaderLap = leaderLap
+                            if (_state.value.dataSource == DataSource.LIVE) {
+                                fallBackToSimulation(
+                                    if (e is RaceNotAvailableException) {
+                                        "Race not available yet — switched to simulation"
+                                    } else {
+                                        "Live feed unavailable — switched to simulation"
+                                    }
                                 )
+                            } else {
+                                _state.update { it.copy(error = e.message ?: "Stream error") }
+                            }
+                        }
+                        .collect { event ->
+                            when (event) {
+                                is LiveStreamEvent.Notice -> _state.update {
+                                    // Feed degraded but still connected; positions
+                                    // resume on their own — no simulation fallback.
+                                    it.copy(
+                                        feedNotice = event.retryAfterSec
+                                            ?.let { s -> "${event.message} (retrying in ${s}s)" }
+                                            ?: event.message
+                                    )
+                                }
+                                is LiveStreamEvent.Positions -> {
+                                    val positions = event.update.positions
+                                    // Race order is authoritative from the data source
+                                    val standings = positions.entries
+                                        .sortedBy { it.value.racePosition }
+                                        .map { it.key }
+
+                                    val leaderLap = positions.values.maxOfOrNull { it.lap } ?: 0
+
+                                    _state.update {
+                                        it.copy(
+                                            positions = positions,
+                                            standings = standings,
+                                            leaderLap = leaderLap,
+                                            tickIntervalMs = event.update.tickIntervalMs,
+                                            feedNotice = null
+                                        )
+                                    }
+                                }
                             }
                         }
                 }
@@ -122,6 +172,59 @@ class RaceViewModel(
     private fun refresh() {
         stopRaceStreaming()
         loadRace()
+    }
+
+    private fun switchDataSource(source: DataSource) {
+        if (source == _state.value.dataSource) return
+
+        viewModelScope.launch {
+            val wasStreaming = _state.value.raceStatus == RaceStatus.IN_PROGRESS
+
+            positionCollectionJob?.cancel()
+            positionCollectionJob = null
+            stopStreaming()
+            setDataSource(source)
+
+            // Clear stale positions so dots from the other track never render
+            _state.update {
+                it.copy(
+                    dataSource = source,
+                    positions = emptyMap(),
+                    standings = emptyList(),
+                    leaderLap = 0,
+                    raceStatus = RaceStatus.NOT_STARTED,
+                    selectedDriverId = null
+                )
+            }
+
+            doLoadRace()
+            if (wasStreaming) startRaceStreaming()
+        }
+    }
+
+    private fun fallBackToSimulation(message: String) {
+        viewModelScope.launch {
+            val wasStreaming = _state.value.raceStatus == RaceStatus.IN_PROGRESS
+
+            positionCollectionJob?.cancel()
+            positionCollectionJob = null
+            stopStreaming()
+            setDataSource(DataSource.SIMULATION)
+
+            _state.update {
+                it.copy(
+                    dataSource = DataSource.SIMULATION,
+                    positions = emptyMap(),
+                    standings = emptyList(),
+                    leaderLap = 0,
+                    raceStatus = RaceStatus.NOT_STARTED,
+                    error = message
+                )
+            }
+
+            doLoadRace(clearError = false)
+            if (wasStreaming) startRaceStreaming()
+        }
     }
 
     private fun selectDriver(driverId: String?) {

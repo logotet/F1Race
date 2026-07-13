@@ -2,76 +2,40 @@ package com.vvasilev.f1race.util
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
-import com.vvasilev.f1race.domain.model.DriverPosition
-import com.vvasilev.f1race.domain.model.Track
-import com.vvasilev.f1race.domain.model.TrackSegment
+import com.vvasilev.f1race.domain.model.TrackPoint
 
 object TrackPathBuilder {
 
+    /** Padding that keeps the track away from canvas edges. Applies to the
+     *  track path AND driver dots so they stay on the same transform. */
+    const val PADDING = 0.05f
+
     /**
-     * Build a Compose Path from track segments, scaled to the given canvas size.
+     * Map a normalized [0,1] coordinate into padded canvas space.
      */
-    fun buildPath(segments: List<TrackSegment>, width: Float, height: Float): Path {
-        if (segments.isEmpty()) return Path()
-
-        // Add padding to keep track away from edges
-        val padding = 0.05f
-        val scaleX = width * (1f - 2f * padding)
-        val scaleY = height * (1f - 2f * padding)
-        val offsetX = width * padding
-        val offsetY = height * padding
-
-        return Path().apply {
-            val first = segments.first()
-            moveTo(
-                first.start.x * scaleX + offsetX,
-                first.start.y * scaleY + offsetY
-            )
-
-            for (segment in segments) {
-                cubicTo(
-                    segment.controlPoint1.x * scaleX + offsetX,
-                    segment.controlPoint1.y * scaleY + offsetY,
-                    segment.controlPoint2.x * scaleX + offsetX,
-                    segment.controlPoint2.y * scaleY + offsetY,
-                    segment.end.x * scaleX + offsetX,
-                    segment.end.y * scaleY + offsetY
-                )
-            }
-            close()
-        }
+    fun normalizedToCanvas(x: Float, y: Float, width: Float, height: Float): Offset {
+        val scaleX = width * (1f - 2f * PADDING)
+        val scaleY = height * (1f - 2f * PADDING)
+        return Offset(
+            x = x * scaleX + width * PADDING,
+            y = y * scaleY + height * PADDING
+        )
     }
 
     /**
-     * Convert a DriverPosition (segment index + progress) to a canvas Offset.
+     * Build a closed Compose Path from a track polyline, scaled to the canvas.
      */
-    fun positionToOffset(
-        track: Track,
-        position: DriverPosition,
-        width: Float,
-        height: Float,
-        arcLengthTables: List<FloatArray>
-    ): Offset {
-        val segments = track.segments
-        if (segments.isEmpty()) return Offset.Zero
+    fun buildPath(points: List<TrackPoint>, width: Float, height: Float): Path {
+        if (points.isEmpty()) return Path()
 
-        val segIndex = position.segmentIndex.coerceIn(0, segments.size - 1)
-        val segment = segments[segIndex]
-        val table = arcLengthTables[segIndex]
-
-        // Use arc-length parameterization for uniform speed
-        val t = BezierInterpolator.arcLengthToT(table, position.segmentProgress)
-        val point = BezierInterpolator.evaluate(segment, t)
-
-        val padding = 0.05f
-        val scaleX = width * (1f - 2f * padding)
-        val scaleY = height * (1f - 2f * padding)
-        val offsetX = width * padding
-        val offsetY = height * padding
-
-        return Offset(
-            x = point.x * scaleX + offsetX,
-            y = point.y * scaleY + offsetY
-        )
+        return Path().apply {
+            val first = normalizedToCanvas(points.first().x, points.first().y, width, height)
+            moveTo(first.x, first.y)
+            for (i in 1 until points.size) {
+                val p = normalizedToCanvas(points[i].x, points[i].y, width, height)
+                lineTo(p.x, p.y)
+            }
+            close()
+        }
     }
 }

@@ -27,6 +27,7 @@ import com.vvasilev.f1race.presentation.intent.RaceIntent
 import com.vvasilev.f1race.presentation.ui.components.DriverLeaderboard
 import com.vvasilev.f1race.presentation.ui.components.ErrorBanner
 import com.vvasilev.f1race.presentation.ui.components.LoadingOverlay
+import com.vvasilev.f1race.presentation.ui.components.NoticeBanner
 import com.vvasilev.f1race.presentation.ui.components.RaceControls
 import com.vvasilev.f1race.presentation.ui.components.TrackCanvas
 import com.vvasilev.f1race.presentation.viewmodel.RaceViewModel
@@ -88,7 +89,8 @@ fun RaceScreen(
                             selectedDriverId = state.selectedDriverId,
                             onDriverTap = { driverId ->
                                 viewModel.onIntent(RaceIntent.SelectDriver(driverId))
-                            }
+                            },
+                            animationDurationMs = state.tickIntervalMs.toInt()
                         )
                     }
                 }
@@ -123,19 +125,30 @@ fun RaceScreen(
             // Controls
             RaceControls(
                 raceStatus = state.raceStatus,
+                dataSource = state.dataSource,
                 onStart = { viewModel.onIntent(RaceIntent.StartStreaming) },
                 onStop = { viewModel.onIntent(RaceIntent.StopStreaming) },
-                onRefresh = { viewModel.onIntent(RaceIntent.Refresh) }
+                onRefresh = { viewModel.onIntent(RaceIntent.Refresh) },
+                onDataSourceChange = { source ->
+                    viewModel.onIntent(RaceIntent.SwitchDataSource(source))
+                }
             )
         }
 
-        // Error banner overlay
-        state.error?.let { error ->
-            ErrorBanner(
-                message = error,
-                onDismiss = { viewModel.onIntent(RaceIntent.ClearError) },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+        // Error / feed-notice banner overlays
+        Column(modifier = Modifier.align(Alignment.BottomCenter)) {
+            state.feedNotice?.let { notice ->
+                NoticeBanner(
+                    message = notice,
+                    onDismiss = { viewModel.onIntent(RaceIntent.ClearFeedNotice) }
+                )
+            }
+            state.error?.let { error ->
+                ErrorBanner(
+                    message = error,
+                    onDismiss = { viewModel.onIntent(RaceIntent.ClearError) }
+                )
+            }
         }
     }
 }

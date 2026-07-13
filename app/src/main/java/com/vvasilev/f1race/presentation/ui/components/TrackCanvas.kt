@@ -35,7 +35,6 @@ import com.vvasilev.f1race.presentation.ui.theme.StartFinishLine
 import com.vvasilev.f1race.presentation.ui.theme.TrackCurb
 import com.vvasilev.f1race.presentation.ui.theme.TrackEdge
 import com.vvasilev.f1race.presentation.ui.theme.TrackSurface
-import com.vvasilev.f1race.util.BezierInterpolator
 import com.vvasilev.f1race.util.TrackPathBuilder
 import kotlinx.coroutines.launch
 import kotlin.math.sqrt
@@ -47,32 +46,30 @@ fun TrackCanvas(
     drivers: List<Driver>,
     selectedDriverId: String?,
     onDriverTap: (String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animationDurationMs: Int = 80
 ) {
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
 
-    // Pre-compute arc-length tables (stable across recompositions)
-    val arcLengthTables = remember(track) {
-        track.segments.map { BezierInterpolator.buildArcLengthTable(it) }
-    }
-
     // Animated positions: one Animatable per driver
     val animatedPositions = remember { mutableMapOf<String, Animatable<Offset, *>>() }
 
-    // Update animated positions when position data changes
-    LaunchedEffect(positions) {
+    // Update animated positions when position data changes. Tween slightly past
+    // one tick interval so dots glide into the next update instead of freezing.
+    LaunchedEffect(positions, animationDurationMs) {
         positions.forEach { (driverId, pos) ->
-            val targetOffset = TrackPathBuilder.positionToOffset(
-                track, pos, 1f, 1f, arcLengthTables
-            )
+            val targetOffset = TrackPathBuilder.normalizedToCanvas(pos.x, pos.y, 1f, 1f)
             val anim = animatedPositions.getOrPut(driverId) {
                 Animatable(targetOffset, Offset.VectorConverter)
             }
             launch {
                 anim.animateTo(
                     targetValue = targetOffset,
-                    animationSpec = tween(durationMillis = 80, easing = LinearEasing)
+                    animationSpec = tween(
+                        durationMillis = (animationDurationMs * 1.1f).toInt(),
+                        easing = LinearEasing
+                    )
                 )
             }
         }
@@ -110,7 +107,7 @@ fun TrackCanvas(
         val h = size.height
 
         // Draw track
-        val trackPath = TrackPathBuilder.buildPath(track.segments, w, h)
+        val trackPath = TrackPathBuilder.buildPath(track.points, w, h)
 
         // Outer edge (slightly larger, kerb color)
         drawPath(
@@ -172,16 +169,14 @@ fun TrackCanvas(
         )
 
         // Start/finish line
-        val startPoint = track.segments.firstOrNull()?.start
+        val startPoint = track.points.firstOrNull()
         if (startPoint != null) {
-            val padding = 0.05f
-            val sx = startPoint.x * w * (1f - 2f * padding) + w * padding
-            val sy = startPoint.y * h * (1f - 2f * padding) + h * padding
+            val start = TrackPathBuilder.normalizedToCanvas(startPoint.x, startPoint.y, w, h)
             val lineLen = with(density) { 16.dp.toPx() }
             drawLine(
                 color = StartFinishLine,
-                start = Offset(sx, sy - lineLen),
-                end = Offset(sx, sy + lineLen),
+                start = Offset(start.x, start.y - lineLen),
+                end = Offset(start.x, start.y + lineLen),
                 strokeWidth = with(density) { 3.dp.toPx() }
             )
         }
@@ -228,8 +223,10 @@ private fun DrawScope.drawDriverDots(
         val isSelected = driver.id == selectedDriverId
         val hasSelection = selectedDriverId != null
 
-        // Speed-based dot sizing
-        val speedFactor = pos?.speed?.div(0.015f)?.coerceIn(0.8f, 1.3f) ?: 1f
+        // Speed-based dot sizing: 80 km/h -> 0.8x, 340 km/h -> 1.3x
+        val speedFactor = pos?.speedKmh
+            ?.let { 0.8f + 0.5f * ((it - 80f) / 260f).coerceIn(0f, 1f) }
+            ?: 1f
         val radius = if (isSelected) {
             selectedDotRadius
         } else {
@@ -252,7 +249,7 @@ private fun DrawScope.drawDriverDots(
 
         // Dot fill with team color
         drawCircle(
-            color = driver.team.color,
+            color = driver.teamColor,
             radius = radius,
             center = center,
             alpha = alpha
