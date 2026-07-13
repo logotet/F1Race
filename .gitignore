@@ -80,3 +80,6 @@ Thumbs.db
 
 # Claude Code harness
 .claude/
+
+# FastF1 cache (stray, from local API tooling)
+.fastf1_cache/
