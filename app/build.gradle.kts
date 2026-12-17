@@ -32,8 +32,8 @@ android {
     buildTypes {
         debug {
             // Local uvicorn instance, reachable from the emulator via 10.0.2.2
-            buildConfigField("String", "BASE_HTTP_URL", "\"http://10.0.2.2:8000\"")
-            buildConfigField("String", "BASE_WS_URL", "\"ws://10.0.2.2:8000\"")
+            buildConfigField("String", "BASE_HTTP_URL", "\"https://f1-api.fly.dev\"")
+            buildConfigField("String", "BASE_WS_URL", "\"wss://f1-api.fly.dev\"")
             buildConfigField("String", "F1_API_KEY", "\"$f1ApiKey\"")
         }
         release {
