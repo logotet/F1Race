@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -46,108 +46,111 @@ fun RaceScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-    ) {
-        if (state.isLoading) {
-            LoadingOverlay()
-            return@Box
-        }
+    Scaffold { paddingValues ->
+        Box(
+            modifier = Modifier
+                .padding(paddingValues)
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+        ) {
+            if (state.isLoading) {
+                LoadingOverlay()
+                return@Box
+            }
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Header: race info + lap counter
-            RaceHeader(
-                trackName = state.track?.name ?: "",
-                raceStatus = state.raceStatus,
-                leaderLap = state.leaderLap,
-                totalLaps = state.totalLaps,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header: race info + lap counter
+                RaceHeader(
+                    trackName = state.track?.name ?: "",
+                    raceStatus = state.raceStatus,
+                    leaderLap = state.leaderLap,
+                    totalLaps = state.totalLaps,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-            // Main content: track visualization + leaderboard side by side
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                // Track canvas (takes 60% of width)
-                Box(
+                // Main content: track visualization + leaderboard side by side
+                Row(
                     modifier = Modifier
-                        .weight(0.6f)
-                        .fillMaxHeight()
-                        .padding(4.dp)
+                        .weight(1f)
+                        .fillMaxWidth()
                 ) {
-                    val track = state.track
-                    if (track != null) {
-                        TrackCanvas(
-                            track = track,
-                            positions = state.positions,
+                    // Track canvas (takes 60% of width)
+                    Box(
+                        modifier = Modifier
+                            .weight(0.6f)
+                            .fillMaxHeight()
+                            .padding(4.dp)
+                    ) {
+                        val track = state.track
+                        if (track != null) {
+                            TrackCanvas(
+                                track = track,
+                                positions = state.positions,
+                                drivers = state.drivers,
+                                selectedDriverId = state.selectedDriverId,
+                                onDriverTap = { driverId ->
+                                    viewModel.onIntent(RaceIntent.SelectDriver(driverId))
+                                },
+                                animationDurationMs = state.tickIntervalMs.toInt()
+                            )
+                        }
+                    }
+
+                    // Leaderboard (takes 40% of width)
+                    Column(
+                        modifier = Modifier
+                            .weight(0.4f)
+                            .fillMaxHeight()
+                    ) {
+                        Text(
+                            text = "STANDINGS",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        DriverLeaderboard(
+                            standings = state.standings,
                             drivers = state.drivers,
+                            positions = state.positions,
                             selectedDriverId = state.selectedDriverId,
-                            onDriverTap = { driverId ->
+                            onDriverClick = { driverId ->
                                 viewModel.onIntent(RaceIntent.SelectDriver(driverId))
                             },
-                            animationDurationMs = state.tickIntervalMs.toInt()
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
-                // Leaderboard (takes 40% of width)
-                Column(
-                    modifier = Modifier
-                        .weight(0.4f)
-                        .fillMaxHeight()
-                ) {
-                    Text(
-                        text = "STANDINGS",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp, top = 4.dp)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    DriverLeaderboard(
-                        standings = state.standings,
-                        drivers = state.drivers,
-                        positions = state.positions,
-                        selectedDriverId = state.selectedDriverId,
-                        onDriverClick = { driverId ->
-                            viewModel.onIntent(RaceIntent.SelectDriver(driverId))
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Controls
-            RaceControls(
-                raceStatus = state.raceStatus,
-                dataSource = state.dataSource,
-                onStart = { viewModel.onIntent(RaceIntent.StartStreaming) },
-                onStop = { viewModel.onIntent(RaceIntent.StopStreaming) },
-                onRefresh = { viewModel.onIntent(RaceIntent.Refresh) },
-                onDataSourceChange = { source ->
-                    viewModel.onIntent(RaceIntent.SwitchDataSource(source))
-                }
-            )
-        }
-
-        // Error / feed-notice banner overlays
-        Column(modifier = Modifier.align(Alignment.BottomCenter)) {
-            state.feedNotice?.let { notice ->
-                NoticeBanner(
-                    message = notice,
-                    onDismiss = { viewModel.onIntent(RaceIntent.ClearFeedNotice) }
+                // Controls
+                RaceControls(
+                    raceStatus = state.raceStatus,
+                    dataSource = state.dataSource,
+                    onStart = { viewModel.onIntent(RaceIntent.StartStreaming) },
+                    onStop = { viewModel.onIntent(RaceIntent.StopStreaming) },
+                    onRefresh = { viewModel.onIntent(RaceIntent.Refresh) },
+                    onDataSourceChange = { source ->
+                        viewModel.onIntent(RaceIntent.SwitchDataSource(source))
+                    }
                 )
             }
-            state.error?.let { error ->
-                ErrorBanner(
-                    message = error,
-                    onDismiss = { viewModel.onIntent(RaceIntent.ClearError) }
-                )
+
+            // Error / feed-notice banner overlays
+            Column(modifier = Modifier.align(Alignment.BottomCenter)) {
+                state.feedNotice?.let { notice ->
+                    NoticeBanner(
+                        message = notice,
+                        onDismiss = { viewModel.onIntent(RaceIntent.ClearFeedNotice) }
+                    )
+                }
+                state.error?.let { error ->
+                    ErrorBanner(
+                        message = error,
+                        onDismiss = { viewModel.onIntent(RaceIntent.ClearError) }
+                    )
+                }
             }
         }
     }
